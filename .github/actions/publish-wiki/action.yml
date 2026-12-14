@@ -1,0 +1,68 @@
+name: 'Publish wiki'
+description: "Regenerate the repository's GitHub Wiki from a folder of Markdown docs"
+
+inputs:
+  docs_directory:
+    description: 'Folder of Markdown docs, relative to the repository root'
+    default: 'docs'
+  token:
+    description: 'Token that can push to the wiki (contents: write)'
+    default: '${{ github.token }}'
+  dry_run:
+    description: 'Generate the pages but do not push them'
+    default: 'false'
+
+outputs:
+  changed:
+    description: "'true' if the wiki changed (or would have, in a dry run)"
+    value: '${{ steps.publish.outputs.changed }}'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Check out the wiki'
+      shell: bash
+      env:
+        TOKEN: '${{ inputs.token }}'
+        WIKI_DIR: '${{ runner.temp }}/wiki'
+      run: |
+        rm -rf "$WIKI_DIR"
+        url="${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.wiki.git"
+        if ! git clone --quiet --depth 1 "https://x-access-token:${TOKEN}@${url}" "$WIKI_DIR"; then
+          echo "::error::Could not clone https://${url}. Enable the wiki and create any page in it once (that creates its repository), then re-run."
+          exit 1
+        fi
+
+    - name: 'Generate pages'
+      shell: bash
+      env:
+        DOCS_DIR: '${{ inputs.docs_directory }}'
+        WIKI_DIR: '${{ runner.temp }}/wiki'
+      run: |
+        find "$WIKI_DIR" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+        node "${GITHUB_ACTION_PATH}/docs-to-wiki.mjs" "$DOCS_DIR" "$WIKI_DIR" \
+          "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" "$GITHUB_SHA"
+
+    - id: 'publish'
+      name: 'Publish'
+      shell: bash
+      working-directory: '${{ runner.temp }}/wiki'
+      env:
+        DRY_RUN: '${{ inputs.dry_run }}'
+      run: |
+        git add -A
+        if git diff --cached --quiet; then
+          echo 'Wiki is already up to date.'
+          echo 'changed=false' >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo 'changed=true' >> "$GITHUB_OUTPUT"
+        git diff --cached --stat
+        if [ "$DRY_RUN" = 'true' ]; then
+          echo 'Dry run: not pushing.'
+          exit 0
+        fi
+        git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet -m "Sync from ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}"
+        git push --quiet
