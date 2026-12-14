@@ -176,6 +176,36 @@ Deletes old images from the repository's GHCR package: untagged and broken image
     keep_n_tagged: 2
 ```
 
+### publish-wiki
+
+Regenerates the repository's GitHub Wiki from a folder of Markdown docs, so the docs stay versioned with the code and the wiki is a read-only copy. Each doc becomes a page named after its `#` heading (the docs folder's `README.md` or `index.md` becomes `Home`); links between docs are rewritten to page names, and links to other repository files (images included) point at them at the current commit. A sidebar listing each top-level folder's landing page and a footer naming the source folder are generated, unless the docs folder has its own `_Sidebar.md` or `_Footer.md`. The wiki is overwritten on every run.
+
+Run it after `checkout`, with `contents: write`. The wiki must be enabled and have one page, created by hand, before the first run (GitHub creates the wiki's repository with its first page). Two docs whose headings give the same page name fail the run; broken links are warned about.
+
+```yaml
+on:
+  push:
+    branches: [ 'main' ]
+    paths: [ 'docs/**' ]
+  workflow_dispatch:
+
+jobs:
+  wiki:
+    runs-on: 'ubuntu-26.04'
+    permissions:
+      contents: 'write'
+    concurrency:
+      group: 'wiki'
+    steps:
+      - uses: 'trexx/actions/.github/actions/checkout@main'
+      - uses: 'trexx/actions/.github/actions/publish-wiki@main'
+        with:
+          docs_directory: 'docs' # optional
+          dry_run: 'false' # optional; 'true' generates without pushing
+```
+
+Output: `changed` (`'true'` when the wiki changed).
+
 ## Pinned third-party actions
 
 Repositories use third-party actions only through these wrappers, so every third-party pin lives in this repository and one Renovate PR here updates all of them. Each wrapper passes the upstream action's inputs (with the same defaults) and outputs through unchanged; use it exactly like the upstream action:
