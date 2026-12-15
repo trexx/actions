@@ -135,13 +135,20 @@ Inputs: `version_command` (required), `tag`, `dry_run`, `prune_images`.
 
 ### setup-android
 
-JDK from `gradle/gradle-daemon-jvm.properties`, the Android SDK with the given packages, and Gradle (caching and wrapper validation). Run it after `actions/checkout`.
+JDK from `gradle/gradle-daemon-jvm.properties`, the given Android SDK packages, and Gradle (caching and wrapper validation). Run it after `actions/checkout` on a GitHub-hosted runner: it uses the SDK the runner image ships (`ANDROID_HOME`) and its `sdkmanager`, and installs only packages the image lacks.
+
+With `ccache: 'true'` it also compiles ndk-build C/C++ through ccache (`NDK_CCACHE`), whose cache is restored on every run and saved only from the default branch. Gradle's build cache cannot hold ndk-build tasks, so this is what keeps native code from being recompiled from scratch on every run. CMake projects pass `-DANDROID_CCACHE=$NDK_CCACHE` themselves.
 
 ```yaml
 - uses: 'trexx/actions/.github/actions/setup-android@main'
   with:
     packages: 'platforms;android-37.0 build-tools;36.0.0' # optional
     project_directory: 'android' # optional
+    ccache: 'true' # optional, default 'false'
+
+# Optional: report the hit rate after the build.
+- if: always()
+  run: 'ccache --show-stats'
 ```
 
 ### decode-keystore
