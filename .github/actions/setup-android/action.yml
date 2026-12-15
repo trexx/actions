@@ -1,5 +1,5 @@
 name: 'Set up Android build'
-description: 'JDK from gradle/gradle-daemon-jvm.properties, any extra Android SDK packages on top of the runner image''s SDK, and Gradle (caching and wrapper validation). Run after actions/checkout on a GitHub-hosted runner.'
+description: 'JDK from gradle/gradle-daemon-jvm.properties, any extra Android SDK packages on top of the runner image''s SDK, Gradle (caching and wrapper validation), and optionally ccache for ndk-build. Run after actions/checkout on a GitHub-hosted runner.'
 
 inputs:
   packages:
@@ -8,6 +8,9 @@ inputs:
   project_directory:
     description: 'Directory holding the Gradle project (the one with gradle/gradle-daemon-jvm.properties)'
     default: '.'
+  ccache:
+    description: '"true" to compile ndk-build C/C++ through ccache, with its cache kept between runs (saved from the default branch only). Run `ccache --show-stats` after the build to see the hit rate.'
+    default: 'false'
 
 outputs:
   java_version:
@@ -70,6 +73,61 @@ runs:
         # Word splitting is intended: PACKAGES is a space-separated list.
         # shellcheck disable=SC2086
         "${sdkmanager}" --install ${PACKAGES}
+
+    # Gradle's build cache cannot hold AGP's ndk-build tasks, so without this every run
+    # compiles every native source from scratch, release and debug, for each ABI. ccache
+    # caches the compiler's output keyed on the preprocessed source, flags and compiler, so
+    # a warm run only compiles what changed; a wrong hit would need a hash collision.
+    # ndk-build puts $(NDK_CCACHE) in front of every compile command and make reads it from
+    # the environment, so exporting it is all the build needs. CMake builds take it as
+    # -DANDROID_CCACHE instead, which this does not set.
+    #
+    # COMPILERCHECK=content hashes the compiler binary rather than its mtime: the runner
+    # image reinstalls the NDK on every image update, and the same compiler with a new mtime
+    # would otherwise empty the cache weekly. The cache lives in RUNNER_TEMP, a path that is
+    # the same on every run, as actions/cache needs.
+    - name: 'Set up ccache'
+      if: inputs.ccache == 'true'
+      shell: 'bash'
+      run: |
+        if ! command -v ccache > /dev/null; then
+          # Package lists can be stale or absent on a fresh image; refresh only if needed.
+          sudo apt-get install -y -qq ccache > /dev/null 2>&1 \
+            || { sudo apt-get update -qq && sudo apt-get install -y -qq ccache; }
+        fi
+        {
+          echo "NDK_CCACHE=$(command -v ccache)"
+          echo "CCACHE_DIR=${RUNNER_TEMP}/ccache"
+          echo "CCACHE_COMPILERCHECK=content"
+          echo "CCACHE_MAXSIZE=500M"
+        } >> "${GITHUB_ENV}"
+        ccache --version | head -n 1
+
+    # Saved only from the default branch, like setup-gradle's caches: a pull request reads
+    # the default branch's newest entry and writes none of its own, so PR runs cannot evict
+    # it. The key changes every commit, so each default-branch run saves a fresh entry and
+    # the restore key always finds the newest.
+    - name: 'Restore and save ccache'
+      if: inputs.ccache == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9' # v6.1.0
+      with:
+        path: '${{ runner.temp }}/ccache'
+        key: 'ccache-${{ runner.os }}-${{ github.job }}-${{ github.sha }}'
+        restore-keys: 'ccache-${{ runner.os }}-${{ github.job }}-'
+
+    - name: 'Restore ccache'
+      if: inputs.ccache == 'true' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: 'actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9' # v6.1.0
+      with:
+        path: '${{ runner.temp }}/ccache'
+        key: 'ccache-${{ runner.os }}-${{ github.job }}-${{ github.sha }}'
+        restore-keys: 'ccache-${{ runner.os }}-${{ github.job }}-'
+
+    # Zeroed after the restore, so the stats a caller prints at the end are this run's.
+    - name: 'Reset ccache statistics'
+      if: inputs.ccache == 'true'
+      shell: 'bash'
+      run: 'ccache --zero-stats > /dev/null'
 
     # Dependency/build caching (read-only off the default branch) and Gradle wrapper
     # checksum validation.
