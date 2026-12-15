@@ -135,7 +135,7 @@ Inputs: `version_command` (required), `tag`, `dry_run`, `prune_images`.
 
 ### setup-android
 
-JDK from `gradle/gradle-daemon-jvm.properties`, the Android SDK with the given packages, and Gradle (caching and wrapper validation). Run it after `actions/checkout`.
+JDK from `gradle/gradle-daemon-jvm.properties`, the given Android SDK packages, and Gradle (caching and wrapper validation). Run it after `actions/checkout` on a GitHub-hosted runner: it uses the SDK the runner image ships (`ANDROID_HOME`) and its `sdkmanager`, and installs only packages the image lacks.
 
 ```yaml
 - uses: 'trexx/actions/.github/actions/setup-android@main'

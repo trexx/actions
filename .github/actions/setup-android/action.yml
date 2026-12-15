@@ -1,9 +1,9 @@
 name: 'Set up Android build'
-description: 'JDK from gradle/gradle-daemon-jvm.properties, Android SDK packages and Gradle (caching and wrapper validation). Run after actions/checkout.'
+description: 'JDK from gradle/gradle-daemon-jvm.properties, any extra Android SDK packages on top of the runner image''s SDK, and Gradle (caching and wrapper validation). Run after actions/checkout on a GitHub-hosted runner.'
 
 inputs:
   packages:
-    description: 'Space-separated sdkmanager packages, e.g. "platforms;android-37.0 build-tools;36.0.0"'
+    description: 'Space-separated sdkmanager packages to install on top of the runner image''s SDK, e.g. "platforms;android-37.0 build-tools;36.0.0"'
     default: ''
   project_directory:
     description: 'Directory holding the Gradle project (the one with gradle/gradle-daemon-jvm.properties)'
@@ -38,12 +38,38 @@ runs:
         distribution: 'temurin'
         java-version: '${{ steps.jdk.outputs.version }}'
 
-    # Installing the SDK packages up front keeps the download out of the Gradle run and pins
-    # what CI compiles against.
+    # GitHub-hosted runners ship the Android SDK (ANDROID_HOME) with current platforms,
+    # build-tools, NDKs and CMake, its licences already accepted, so there is nothing to set
+    # up unless a caller asks for a package the image lacks. This uses the image's own
+    # sdkmanager rather than a third-party action: the one used before went long stretches
+    # without a release, and only ever downloaded the same command-line tools to the same
+    # place. Installing the packages up front keeps the download out of the Gradle run and
+    # pins what CI compiles against.
+    #
+    # cmdline-tools 24.0 turns sdkmanager into a shim over the new `android sdk` command, in
+    # which --licenses does nothing but warn; the `|| true` keeps that from failing the step
+    # once an image ships it, while older sdkmanagers still record the licences.
     - name: 'Set up Android SDK'
-      uses: 'android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd' # v4.0.4
-      with:
-        packages: '${{ inputs.packages }}'
+      shell: 'bash'
+      env:
+        PACKAGES: '${{ inputs.packages }}'
+      run: |
+        if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "${ANDROID_HOME}" ]; then
+          echo "::error::ANDROID_HOME is not set or missing: this action expects a GitHub-hosted runner image with the Android SDK"
+          exit 1
+        fi
+        # The same PATH entries the previous action added, so adb and sdkmanager resolve
+        # in later steps.
+        echo "${ANDROID_HOME}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
+        echo "${ANDROID_HOME}/platform-tools" >> "${GITHUB_PATH}"
+        if [ -z "${PACKAGES}" ]; then
+          exit 0
+        fi
+        sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+        yes | "${sdkmanager}" --licenses > /dev/null || true
+        # Word splitting is intended: PACKAGES is a space-separated list.
+        # shellcheck disable=SC2086
+        "${sdkmanager}" --install ${PACKAGES}
 
     # Dependency/build caching (read-only off the default branch) and Gradle wrapper
     # checksum validation.
