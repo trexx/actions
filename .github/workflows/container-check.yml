@@ -47,7 +47,7 @@ jobs:
 
       - name: 'hadolint'
         if: "steps.files.outputs.files != ''"
-        uses: 'docker://ghcr.io/hadolint/hadolint:v2.17.0@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569'
+        uses: 'docker://ghcr.io/hadolint/hadolint:v2.18.0@sha256:e4093683fae651e75680fc691340cc9c1b800f207c9f7a87e60d25658bd8ae57'
         with:
           entrypoint: '/bin/hadolint'
           args: '${{ steps.files.outputs.args }}'
